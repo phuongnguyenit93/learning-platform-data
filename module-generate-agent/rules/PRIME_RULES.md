@@ -41,24 +41,39 @@ Chỉ có **hai mode**. Prime áp dụng giới hạn tổng worker `ACTIVE` + `
 
 ## 1. Prime phải điều phối đến khi hoàn thành TOÀN BỘ STEP
 
-**BẮT BUỘC rolling dispatch cho các nhiệm vụ độc lập:** Worker nào hoàn thành
-và được Prime nghiệm thu/readback, release ownership, về SLEEPING/Idle thì
-được giao ngay nhiệm vụ PENDING chưa có owner tiếp theo nếu còn việc phù hợp.
-**Không chờ toàn bộ Worker đang ACTIVE xong cùng đợt** mới tái giao; các Worker
-còn lại tiếp tục công việc hiện tại. Prime duy trì queue và ownership theo
-từng nhiệm vụ, không giao trùng, không vượt pool NORMAL/SPECIAL. Đối với
-**STEP 4 NEW**, **không** chạy `refresh_menu_status.py` sau từng Worker báo
+**BẮT BUỘC giao việc gối đầu (rolling dispatch — `WAIT_ANY`, CẤM `WAIT_ALL`):**
+Worker nào hoàn thành và được Prime nghiệm thu/readback, release ownership,
+về `SLEEPING`/Idle thì phải được giao ngay nhiệm vụ `PENDING` chưa có owner
+tiếp theo **trong chính lượt xử lý đó**. **TUYỆT ĐỐI không chờ toàn bộ Worker
+đang `ACTIVE` xong cùng đợt (`wait_all`)** mới kiểm tra hoặc tái giao.
+
+```text
+VÒNG LẶP ĐIỀU PHỐI ROLLING DISPATCH (Áp dụng cho STEP 4 NEW, STEP 6 NEW, STEP 11...):
+1. Quét toàn bộ pool hiện có:
+   - Với MỌI worker vừa hoàn thành (có kết quả chờ nghiệm thu hoặc chuyển sang SLEEPING/Idle):
+     nghiệm thu/readback ngay kết quả của riêng worker đó → giải phóng ownership →
+     cập nhật ledger → GIAO NGAY 1 nhiệm vụ PENDING chưa có owner cho chính worker đó.
+   - Với MỌI worker SLEEPING/Idle còn rảnh khi vẫn còn PENDING: giao ngay 1 nhiệm vụ PENDING.
+2. Nếu còn PENDING và tổng ACTIVE + SLEEPING < hạn mức pool (Mode A=3, Mode B=N) và không còn SLEEPING:
+   spawn tuần tự từng worker mới (1 worker/lệnh) cho tới khi đủ hạn mức hoặc hết PENDING.
+3. CHỈ ĐƯỢC chờ/ngủ heartbeat khi 100% worker trong pool đang ACTIVE/RUNNING
+   (không còn worker SLEEPING nào khi vẫn còn PENDING).
+4. Khi chờ, CHỈ chờ tới khi CÓ ÍT NHẤT 1 worker hoàn thành (WAIT_ANY / event wakeup);
+   tuyệt đối cấm wait_all hoặc ngủ cố định kéo dài bỏ mặc worker xong sớm ngồi rỗi.
+```
+
+Đối với **STEP 4 NEW**, **không** chạy `refresh_menu_status.py` sau từng Worker báo
 kết quả trong lúc rolling dispatch (Prime xác minh `.md`/`<lesson>.yml` rồi cập nhật
-ledger bộ nhớ và giao tiếp bài `PENDING`); chỉ chạy `refresh_menu_status.py` khi
-**preflight/resume/restart** và **một lần ở cuối STEP 4** (kèm `--verify`) theo
+ledger bộ nhớ và giao tiếp ngay bài `PENDING`); chỉ chạy `refresh_menu_status.py` khi
+**preflight/resume/restart** (kèm `--pending-queue`) và **một lần ở cuối STEP 4** (kèm `--verify`) theo
 `STEP_4_NEW.md`. **Kết thúc STEP 4 NEW là DỪNG (END) — Prime tuyệt đối không tự ý
 chuyển sang STEP 5 NEW, STEP 6 NEW hay bất kỳ STEP nào khác** nếu người dùng chưa
 yêu cầu. Quy tắc này không bỏ qua các phase/barrier phụ thuộc bắt buộc của STEP khác
-và không cho phép checkpoint khi vẫn còn Worker ACTIVE, PENDING hoặc BLOCKER.
+(như barrier giữa các Phase trong STEP 5 NEW) và không cho phép checkpoint khi vẫn còn Worker ACTIVE, PENDING hoặc BLOCKER.
 
 1. **Giao việc cho worker KHÔNG đồng nghĩa STEP đã hoàn thành.** Prime tuyệt đối không kết thúc phiên/chốt câu trả lời chỉ vì đã giao xong đợt việc đầu tiên (ví dụ giao cho 3 worker). Prime giữ trách nhiệm điều phối cho đến khi **toàn bộ phạm vi STEP được xử lý và xác minh**.
 2. Trước khi giao, Prime lập danh sách đầy đủ các đơn vị công việc phải xử lý (module, chương, bài hoặc hạng mục tùy STEP), xác định đơn vị đã hoàn thành, còn thiếu, đang chạy, `BLOCKER`/`FAILED` và worker chịu trách nhiệm. Không chỉ lập kế hoạch cho số đơn vị vừa đủ lấp đầy pool ban đầu.
-3. Sau mỗi đợt giao việc, Prime **tiếp tục theo dõi trạng thái và tiếp nhận báo cáo**; tái sử dụng worker vừa release ownership cho nhiệm vụ tiếp theo cho tới khi hàng đợi rỗng. **Riêng STEP 3:** PHASE 1 Worker tạo Menu A/B, Prime QA/readback rồi giao PHASE 2 cho **Worker SLEEPING phù hợp (có thể chính Worker PHASE 1) hoặc Worker khác** điền B/C cha toàn tab; Prime chạy task `fillModuleLessonIdsFromSheetByLocation` DRY_RUN → APPLY, readback A-child IDs trước khi checkpoint. **Riêng STEP 4:** Prime lấy tên tab từ Google Sheets plugin, chạy `prepareStep4Knowledge` để tạo file tại `learning-platform-data/module-generate-agent/temp/${SHEET_NAME}/`; chỉ giao `rowXX-info.yml` và `rowXX.md` cho worker, Worker không dùng Google Sheets. **Sau mỗi đợt và khi Prime restart, chạy root task `refreshStep4KnowledgeStatus -PsheetName="<SHEET_NAME>"` để cập nhật manifest từ YAML hoàn toàn local; không cần PREPARE/Google Sheets cho đồng bộ status.** Prime đọc manifest đã refresh và kiểm tra ownership trước khi giao tiếp. Khi hết PENDING, chạy root `verifyStep4Knowledge -PsheetName="<SHEET_NAME>"` **chỉ kiểm tra local** (không Google Sheets/ADC). `READY` và không worker/blocker → checkpoint STEP 4; **không chạy `publishStep4Knowledge` (đã gỡ), không ghi C:N**. STEP 5 Worker QA/refactor `rowXX.md`, Prime PUBLISH Knowledge → C:N, Difficult → O, Summary → AC.
+3. **Trong suốt quá trình rolling dispatch**, Prime liên tục theo dõi trạng thái và tiếp nhận từng báo cáo ngay khi **bất kỳ** worker nào xong (không gom theo "đợt" và không đợi cả pool); tái sử dụng ngay từng worker vừa release ownership cho nhiệm vụ kế tiếp cho tới khi hàng đợi rỗng. **Riêng STEP 3:** PHASE 1 Worker tạo Menu A/B, Prime QA/readback rồi giao PHASE 2 cho **Worker SLEEPING phù hợp (có thể chính Worker PHASE 1) hoặc Worker khác** điền B/C cha toàn tab; Prime chạy task `fillModuleLessonIdsFromSheetByLocation` DRY_RUN → APPLY, readback A-child IDs trước khi checkpoint. **Riêng STEP 4:** Prime lấy tên tab từ Google Sheets plugin, chạy `prepareStep4Knowledge` để tạo file tại `learning-platform-data/module-generate-agent/temp/${SHEET_NAME}/`; chỉ giao `rowXX-info.yml` và `rowXX.md` cho worker, Worker không dùng Google Sheets. **Khi khôi phục/sau Prime restart hoặc kết thúc lượt legacy, chạy root task `refreshStep4KnowledgeStatus -PsheetName="<SHEET_NAME>"` để cập nhật manifest từ YAML hoàn toàn local; không cần PREPARE/Google Sheets cho đồng bộ status.** Prime đọc manifest đã refresh và kiểm tra ownership trước khi giao tiếp. Khi hết PENDING, chạy root `verifyStep4Knowledge -PsheetName="<SHEET_NAME>"` **chỉ kiểm tra local** (không Google Sheets/ADC). `READY` và không worker/blocker → checkpoint STEP 4; **không chạy `publishStep4Knowledge` (đã gỡ), không ghi C:N**. STEP 5 Worker QA/refactor `rowXX.md`, Prime PUBLISH Knowledge → C:N, Difficult → O, Summary → AC.
 4. Nếu mọi worker còn đang chạy, Prime duy trì vai trò điều phối, sử dụng các checkpoint/trạng thái **thụ động, không gây thay đổi** với nhịp phù hợp. **Không ping worker đang chạy chỉ để tạo heartbeat, không gửi nhiệm vụ trùng lặp, không spawn thêm để vượt giới hạn, không tự kết luận worker `SLEEPING` là còn thực thi.** Chỉ giao tiếp khi có nhiệm vụ mới, kết quả cần xử lý hoặc sửa lỗi có căn cứ.
 5. Khi có `BLOCKER`/`FAILED`, Prime kiểm tra bằng chứng và trạng thái thực tế, xác định phần nào đã làm xong để **chỉ điều phối phần còn thiếu hoặc sửa lỗi**, không làm lại/ghi đè tùy tiện. Nếu thực sự không thể tiếp tục an toàn, nêu blocker cụ thể, phạm vi bị ảnh hưởng và việc chưa hoàn thành; **không tuyên bố STEP hoàn tất**.
 6. **Chỉ được tuyên bố COMPLETED khi toàn bộ đơn vị công việc thuộc STEP đã đạt điều kiện hoàn thành của chính STEP đó**, bao gồm review, kiểm tra dữ liệu và readback khi bắt buộc. Prime phải tự đối chiếu kết quả thực tế; không coi việc worker báo xong hoặc danh sách phân công hết lượt là bằng chứng đầy đủ.

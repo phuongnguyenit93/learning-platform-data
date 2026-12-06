@@ -45,9 +45,12 @@ Khi chạy workflow NEW, các chỉ dẫn legacy về Sheet/J3/rowXX/Gradle khô
    đủ chapter và đủ cặp `<slug>.yml` / `<slug>.md`.
 4. **Chỉ lúc bắt đầu phiên, khi được resume hoặc sau khi Prime restart:**
    chạy refresh `--dry-run` để kiểm tra cấu trúc, sau đó chạy refresh thật
-   nếu cần đồng bộ lại `menu-detail-status.yml` từ các `<lesson>.yml` trước đó
-   để lập queue `PENDING`. Không chạy refresh lại sau từng bài Worker hoàn thành
-   khi đang chạy liên tục; không tự reset bài đã viết.
+   kèm `--pending-queue` để đồng bộ `menu-detail-status.yml` từ các `<lesson>.yml`
+   trước đó và lấy **đúng danh sách đường dẫn `INFO`/`MARKDOWN` tuyệt đối thật trên đĩa**
+   cho mọi bài `PENDING` (tránh tự ghép chuỗi dẫn tới thiếu prefix `<N>.` hoặc
+   thiếu `<ABSOLUTE_MODULE_LOCATION>/content/knowledge/<lang>/`). Không chạy
+   refresh lại sau từng bài Worker hoàn thành khi đang chạy liên tục; không tự
+   reset bài đã viết.
 
 ## 1. Lệnh Python (chạy ở `learning-platform-data`)
 
@@ -55,8 +58,8 @@ Khi chạy workflow NEW, các chỉ dẫn legacy về Sheet/J3/rowXX/Gradle khô
 # Kiểm tra toàn bộ cấu trúc và xem số status cần cập nhật (không ghi file).
 python script/module-generate/step4/refresh_menu_status.py --module "module/platform/development/programming/paradigm/data-oriented" --lang vi --dry-run
 
-# Đồng bộ status từ YAML bài học vào menu-detail-status.yml.
-python script/module-generate/step4/refresh_menu_status.py --module "module/platform/development/programming/paradigm/data-oriented" --lang vi
+# Đồng bộ status từ YAML bài học vào menu-detail-status.yml và xuất queue đường dẫn thật cho các bài PENDING.
+python script/module-generate/step4/refresh_menu_status.py --module "module/platform/development/programming/paradigm/data-oriented" --lang vi --pending-queue
 
 # Completion gate kỹ thuật: tất cả bài phải hoàn thành và Markdown không rỗng.
 python script/module-generate/step4/refresh_menu_status.py --module "module/platform/development/programming/paradigm/data-oriented" --lang vi --verify
@@ -92,21 +95,33 @@ và mọi file Markdown.
 
 ## 2. Prime điều phối Worker (một bài/lượt)
 
-Prime đọc `menu-detail-status.yml` sau lần refresh ở preflight / resume / restart,
-lập queue tất cả `childs[].status == ""` trong ledger bộ nhớ của Prime, ánh xạ:
-- Parent slug + vị trí chapter (bắt đầu từ 1): `1.overview/`.
-- Child slug trong bảng: `overview-001`.
-- Hai file đúng sở hữu: `1.overview/overview-001.yml`,
-  `1.overview/overview-001.md`.
+Prime chạy `refresh_menu_status.py ... --pending-queue` ở preflight / resume / restart
+(và đối chiếu `menu-detail-status.yml`) để lập queue tất cả `childs[].status == ""`
+trong ledger bộ nhớ của Prime.
 
-**BẮT BUỘC giao việc gối đầu (rolling dispatch), không chờ đủ một đợt:**
-Prime giữ các Worker đủ điều kiện làm việc liên tục trong giới hạn pool
-(NORMAL tối đa 3; SPECIAL tối đa N do người dùng chỉ định). Ngay khi **bất kỳ**
-Worker nào báo xong **một bài**, Prime nghiệm thu kết quả và readback của riêng
-bài đó, xác nhận Worker đã release ownership và về SLEEPING/Idle, rồi **giao
-ngay bài PENDING tiếp theo cho chính Worker đó** nếu còn bài hợp lệ. **Không
-đợi** các Worker ACTIVE khác hoàn thành để giao lượt tiếp theo. Ví dụ, Worker 1
-xong bài A và nhận bài D trong lúc Worker 2/3 vẫn viết bài B/C.
+**QUY TẮC BẮT BUỘC VỀ ĐƯỜNG DẪN — CẤM TỰ SUY / GHÉP CHUỖI THIẾU PREFIX:**
+- `menu-detail-status.yml` **chỉ lưu `slug` chương** (ví dụ `overview`), **không** chứa tiền tố số thứ tự `1.`, `2.`, ... hay đường dẫn file.
+- `menu-level-1-slug.yml` lưu `index` **0-based** (`index: 0`), còn thư mục thật trên đĩa do STEP 3 NEW tạo là **1-based** (`<index + 1>.<slug>`, ví dụ `1.overview/`, `2.oop-practice/`).
+- Vì vậy Prime **BẮT BUỘC lấy nguyên văn cặp đường dẫn tuyệt đối `INFO` và `MARKDOWN` từ output `--pending-queue`** (hoặc đối chiếu trực tiếp filesystem thật trên đĩa), **tuyệt đối không tự ghép tay từ `slug`** để tránh rơi rớt tiền tố `<N>.` (như `overview/overview-001.yml` thay vì `1.overview/overview-001.yml`) hoặc rơi rớt tiền tố `<ABSOLUTE_MODULE_LOCATION>/content/knowledge/<lang>/`.
+- Quy ước cấu trúc chuẩn đầy đủ:
+  - Thư mục chương (1-based): `<N>.<chapter-slug>/` (ví dụ `1.overview/`)
+  - Child slug trong bảng: `<lesson-slug>` (ví dụ `overview-001`)
+  - Hai file đúng sở hữu (đầy đủ prefix tuyệt đối):
+    - `<ABSOLUTE_MODULE_LOCATION>/content/knowledge/<lang>/1.overview/overview-001.yml`
+    - `<ABSOLUTE_MODULE_LOCATION>/content/knowledge/<lang>/1.overview/overview-001.md`
+- **Pre-handoff check bắt buộc:** Ngay trước khi gửi mỗi lượt giao bài cho Worker, Prime phải xác nhận cả hai đường dẫn `INFO` và `MARKDOWN` đều là đường dẫn tuyệt đối có đủ prefix `<ABSOLUTE_MODULE_LOCATION>/content/knowledge/<lang>/<N>.<chapter-slug>/` và **đã tồn tại thật trên đĩa**. Sai hoặc thiếu prefix → sửa từ queue thật trước khi giao, không gửi path phỏng đoán.
+
+**BẮT BUỘC giao việc gối đầu (rolling dispatch — `WAIT_ANY`, CẤM `WAIT_ALL`), không chờ đủ một đợt:**
+Prime giữ toàn bộ pool Worker (NORMAL tối đa 3; SPECIAL tối đa N do người dùng chỉ định)
+luôn bận liên tục khi còn bài `PENDING`.
+- **Quét sạch mọi Worker `SLEEPING` trong cùng lượt:** Mỗi lần kiểm tra trạng thái pool
+  hoặc nhận wakeup, Prime nghiệm thu/readback ngay **mọi** Worker vừa xong và **giao ngay
+  1 bài `PENDING` mới cho từng Worker `SLEEPING`** trong chính lượt đó (ví dụ Worker 1
+  xong bài A → nhận ngay bài D trong lúc Worker 2/3 vẫn đang viết bài B/C).
+- **CẤM `wait_all` / sleep chờ cả đợt:** Prime chỉ chuyển sang chờ khi **100% Worker
+  trong pool đều đang `ACTIVE/RUNNING`** (hoặc `PENDING == 0`), và **thoát chờ ngay
+  khi CÓ ÍT NHẤT 1 Worker hoàn thành (`WAIT_ANY`)** — tuyệt đối không đợi toàn bộ
+  `N` Worker xong hết mới giao tiếp.
 
 Prime theo dõi riêng `PENDING`, `ACTIVE`, `COMPLETED` và
 `BLOCKER/FAILED`; một bài có `status: ""` nhưng đang thuộc Worker ACTIVE
@@ -154,8 +169,10 @@ môn trong STEP 4.
    (Chỉ chạy lại `refresh_menu_status.py` một lần nếu Prime vừa được **resume** hoặc **restart**
    cần đồng bộ lại `menu-detail-status.yml` trước khi giao tiếp.)
 3. Nếu Worker đã hoàn thành hợp lệ và đang `SLEEPING`/Idle, **giao ngay** một bài
-   `PENDING` chưa có owner cho Worker đó; giữ nguyên các bài Worker khác đang `ACTIVE`.
-   Không chờ đủ pool hay chờ cả đợt mới giao tiếp.
+   `PENDING` chưa có owner cho Worker đó **ngay trong lượt hiện tại**; đồng thời
+   kiểm tra xem còn bất kỳ Worker `SLEEPING` nào khác trong pool chưa được giao việc
+   thì giao hết trước khi quay lại trạng thái chờ (giữ nguyên các bài Worker khác đang `ACTIVE`).
+   **Tuyệt đối không chờ đủ pool (`wait_all`) hay chờ cả đợt mới giao tiếp.**
 4. Tiếp tục quy trình trên đến khi không còn bài `PENDING` chưa được giao;
    xử lý `BLOCKER` theo từng bài, không reset hoặc overwrite bài có `status` khác rỗng.
 

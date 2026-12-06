@@ -356,6 +356,35 @@ class Step4NewTest(unittest.TestCase):
         self.assertEqual(self.load(self.info1)["status"], original)
         self.assertEqual(self.load(self.detail)["menu"][0]["childs"][0]["status"], "WRITTEN")
 
+    def test_pending_queue_prints_verified_paths_with_chapter_prefix(self):
+        before = self.detail.read_bytes()
+        dry = self.run_script(REFRESH, "--dry-run", "--pending-queue")
+        self.assertEqual(self.detail.read_bytes(), before)
+        self.assertIn("PENDING_QUEUE count=3", dry.stdout)
+        queue_yaml = dry.stdout.split("PENDING_QUEUE count=3\n", 1)[1]
+        items = yaml.safe_load(queue_yaml)
+        self.assertEqual(len(items), 3)
+        self.assertEqual(items[0]["chapter_index"], 1)
+        self.assertEqual(items[0]["chapter_folder"], "1.overview")
+        self.assertEqual(items[0]["slug"], "overview-001")
+        self.assertFalse(items[0]["INFO"].startswith("\\\\?\\"))
+        self.assertTrue(items[0]["INFO"].endswith("/content/knowledge/vi/1.overview/overview-001.yml"))
+        self.assertTrue(items[0]["MARKDOWN"].endswith("/content/knowledge/vi/1.overview/overview-001.md"))
+        self.assertEqual(items[2]["chapter_index"], 2)
+        self.assertEqual(items[2]["chapter_folder"], "2.application")
+        self.assertTrue(items[2]["INFO"].endswith("/content/knowledge/vi/2.application/application-001.yml"))
+
+        self.finished(self.info1)
+        after = self.run_script(REFRESH, "--pending-queue")
+        self.assertIn("PENDING_QUEUE count=2", after.stdout)
+        rem_items = yaml.safe_load(after.stdout.split("PENDING_QUEUE count=2\n", 1)[1])
+        self.assertEqual([item["slug"] for item in rem_items], ["overview-002", "application-001"])
+
+        for file in self.knowledge.glob("*/*.yml"):
+            self.finished(file)
+        done = self.run_script(REFRESH, "--verify", "--pending-queue")
+        self.assertIn("PENDING_QUEUE count=0", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
